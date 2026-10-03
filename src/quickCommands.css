@@ -721,21 +721,56 @@
   scrollbar-width: thin;
 }
 
+.tqc-category-overflow-menu,
+.tqc-textarea.tqc-command-editor,
+.tqc-category-menu,
+.tqc-target-menu,
+.tqc-rule-menu,
+.tqc-code.tqc-code-scroll,
+.tqc-confirm-dialog,
+.tqc-move-select-menu {
+  scrollbar-color: color-mix(in srgb, var(--tqc-muted) 28%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
 .tqc-list::-webkit-scrollbar,
 .tqc-detail::-webkit-scrollbar,
-.tqc-category-overflow-menu::-webkit-scrollbar {
+.tqc-category-overflow-menu::-webkit-scrollbar,
+.tqc-textarea.tqc-command-editor::-webkit-scrollbar,
+.tqc-category-menu::-webkit-scrollbar,
+.tqc-target-menu::-webkit-scrollbar,
+.tqc-rule-menu::-webkit-scrollbar,
+.tqc-code.tqc-code-scroll::-webkit-scrollbar,
+.tqc-confirm-dialog::-webkit-scrollbar,
+.tqc-move-select-menu::-webkit-scrollbar {
   width: 8px;
+  height: 8px;
 }
 
 .tqc-list::-webkit-scrollbar-track,
 .tqc-detail::-webkit-scrollbar-track,
-.tqc-category-overflow-menu::-webkit-scrollbar-track {
+.tqc-category-overflow-menu::-webkit-scrollbar-track,
+.tqc-textarea.tqc-command-editor::-webkit-scrollbar-track,
+.tqc-category-menu::-webkit-scrollbar-track,
+.tqc-target-menu::-webkit-scrollbar-track,
+.tqc-rule-menu::-webkit-scrollbar-track,
+.tqc-code.tqc-code-scroll::-webkit-scrollbar-track,
+.tqc-confirm-dialog::-webkit-scrollbar-track,
+.tqc-move-select-menu::-webkit-scrollbar-track {
   background: transparent;
+  border-radius: 999px;
 }
 
 .tqc-list::-webkit-scrollbar-thumb,
 .tqc-detail::-webkit-scrollbar-thumb,
-.tqc-category-overflow-menu::-webkit-scrollbar-thumb {
+.tqc-category-overflow-menu::-webkit-scrollbar-thumb,
+.tqc-textarea.tqc-command-editor::-webkit-scrollbar-thumb,
+.tqc-category-menu::-webkit-scrollbar-thumb,
+.tqc-target-menu::-webkit-scrollbar-thumb,
+.tqc-rule-menu::-webkit-scrollbar-thumb,
+.tqc-code.tqc-code-scroll::-webkit-scrollbar-thumb,
+.tqc-confirm-dialog::-webkit-scrollbar-thumb,
+.tqc-move-select-menu::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--tqc-muted) 24%, transparent);
   border: 2px solid transparent;
   border-radius: 999px;
@@ -744,7 +779,14 @@
 
 .tqc-list::-webkit-scrollbar-thumb:hover,
 .tqc-detail::-webkit-scrollbar-thumb:hover,
-.tqc-category-overflow-menu::-webkit-scrollbar-thumb:hover {
+.tqc-category-overflow-menu::-webkit-scrollbar-thumb:hover,
+.tqc-textarea.tqc-command-editor::-webkit-scrollbar-thumb:hover,
+.tqc-category-menu::-webkit-scrollbar-thumb:hover,
+.tqc-target-menu::-webkit-scrollbar-thumb:hover,
+.tqc-rule-menu::-webkit-scrollbar-thumb:hover,
+.tqc-code.tqc-code-scroll::-webkit-scrollbar-thumb:hover,
+.tqc-confirm-dialog::-webkit-scrollbar-thumb:hover,
+.tqc-move-select-menu::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--tqc-accent) 38%, transparent);
   border: 2px solid transparent;
   background-clip: padding-box;

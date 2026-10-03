@@ -781,6 +781,69 @@ interface SettingsSectionLink {
         color: var(--wqc-text);
       }
 
+      .wqc-page-nav-panel,
+      .wqc-update-notes,
+      .wqc-update-history-body,
+      .wqc-hotkey-table-wrap,
+      .wqc-config-message-tooltip-body,
+      .wqc-filter-select .wqc-select-menu,
+      .wqc-config-dialog,
+      .wqc-batch-move-select .wqc-select-menu {
+        scrollbar-color: color-mix(in srgb, var(--wqc-muted) 34%, transparent) transparent;
+        scrollbar-width: thin;
+      }
+
+      .wqc-page-nav-panel::-webkit-scrollbar,
+      .wqc-update-notes::-webkit-scrollbar,
+      .wqc-update-history-body::-webkit-scrollbar,
+      .wqc-hotkey-table-wrap::-webkit-scrollbar,
+      .wqc-config-message-tooltip-body::-webkit-scrollbar,
+      .wqc-filter-select .wqc-select-menu::-webkit-scrollbar,
+      .wqc-config-dialog::-webkit-scrollbar,
+      .wqc-batch-move-select .wqc-select-menu::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+
+      .wqc-page-nav-panel::-webkit-scrollbar-track,
+      .wqc-update-notes::-webkit-scrollbar-track,
+      .wqc-update-history-body::-webkit-scrollbar-track,
+      .wqc-hotkey-table-wrap::-webkit-scrollbar-track,
+      .wqc-config-message-tooltip-body::-webkit-scrollbar-track,
+      .wqc-filter-select .wqc-select-menu::-webkit-scrollbar-track,
+      .wqc-config-dialog::-webkit-scrollbar-track,
+      .wqc-batch-move-select .wqc-select-menu::-webkit-scrollbar-track {
+        background: transparent;
+        border-radius: 999px;
+      }
+
+      .wqc-page-nav-panel::-webkit-scrollbar-thumb,
+      .wqc-update-notes::-webkit-scrollbar-thumb,
+      .wqc-update-history-body::-webkit-scrollbar-thumb,
+      .wqc-hotkey-table-wrap::-webkit-scrollbar-thumb,
+      .wqc-config-message-tooltip-body::-webkit-scrollbar-thumb,
+      .wqc-filter-select .wqc-select-menu::-webkit-scrollbar-thumb,
+      .wqc-config-dialog::-webkit-scrollbar-thumb,
+      .wqc-batch-move-select .wqc-select-menu::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--wqc-muted) 34%, transparent);
+        border: 2px solid transparent;
+        border-radius: 999px;
+        background-clip: padding-box;
+      }
+
+      .wqc-page-nav-panel::-webkit-scrollbar-thumb:hover,
+      .wqc-update-notes::-webkit-scrollbar-thumb:hover,
+      .wqc-update-history-body::-webkit-scrollbar-thumb:hover,
+      .wqc-hotkey-table-wrap::-webkit-scrollbar-thumb:hover,
+      .wqc-config-message-tooltip-body::-webkit-scrollbar-thumb:hover,
+      .wqc-filter-select .wqc-select-menu::-webkit-scrollbar-thumb:hover,
+      .wqc-config-dialog::-webkit-scrollbar-thumb:hover,
+      .wqc-batch-move-select .wqc-select-menu::-webkit-scrollbar-thumb:hover {
+        background: color-mix(in srgb, var(--wqc-accent) 48%, transparent);
+        border: 2px solid transparent;
+        background-clip: padding-box;
+      }
+
       .wqc-header,
       .wqc-plugin-intro,
       .wqc-settings-layout {

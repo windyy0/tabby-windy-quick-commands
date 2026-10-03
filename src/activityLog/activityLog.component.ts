@@ -189,6 +189,11 @@ import {
       .wqc-search-input { font-size: 12px; }
       .wqc-search-input::placeholder { color: var(--wqc-muted, var(--bs-secondary-color)); opacity: 1; }
       .wqc-activity-table-wrap { container-type: inline-size; margin-top: 12px; overflow-x: auto; border: 1px solid var(--wqc-surface-border, var(--bs-border-color)); border-radius: 8px; }
+      .wqc-activity-table-wrap, .wqc-activity-detail-row pre { scrollbar-color: color-mix(in srgb, var(--bs-secondary-color) 34%, transparent) transparent; scrollbar-width: thin; }
+      .wqc-activity-table-wrap::-webkit-scrollbar, .wqc-activity-detail-row pre::-webkit-scrollbar { width: 8px; height: 8px; }
+      .wqc-activity-table-wrap::-webkit-scrollbar-track, .wqc-activity-detail-row pre::-webkit-scrollbar-track { background: transparent; border-radius: 999px; }
+      .wqc-activity-table-wrap::-webkit-scrollbar-thumb, .wqc-activity-detail-row pre::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--bs-secondary-color) 34%, transparent); border: 2px solid transparent; border-radius: 999px; background-clip: padding-box; }
+      .wqc-activity-table-wrap::-webkit-scrollbar-thumb:hover, .wqc-activity-detail-row pre::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--bs-primary) 48%, transparent); border: 2px solid transparent; background-clip: padding-box; }
       .wqc-activity-table { width: 100%; border-collapse: collapse; table-layout: auto; font-size: 12px; }
       .wqc-activity-table th, .wqc-activity-table td { padding: 9px 10px; border-bottom: 1px solid var(--wqc-surface-border, var(--bs-border-color)); text-align: left; vertical-align: middle; }
       .wqc-activity-table th { color: var(--bs-secondary-color); background: color-mix(in srgb, var(--bs-body-color) 4%, var(--bs-body-bg)); font-size: 11px; font-weight: 650; }

@@ -1,9 +1,9 @@
 {
-  "version": "2.1.2",
+  "version": "2.1.3",
   "zh-CN": {
-    "title": "优化活动日志详情显示"
+    "title": "统一优化滚动条样式"
   },
   "en": {
-    "title": "Improve activity log detail display"
+    "title": "Unify scrollbar styling"
   }
 }
