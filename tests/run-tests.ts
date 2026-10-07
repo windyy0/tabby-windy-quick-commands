@@ -27,6 +27,7 @@ import { ActivityLogService } from '../src/activityLog/activityLog.service'
 import { activityLogSizeValue, applyActivityLogRetention, estimateActivityLogBytes } from '../src/activityLog/activityLog.retention'
 import { activityLogSegmentSizeBytes, splitActivityLogSegments } from '../src/activityLog/activityLog.storage'
 import { shouldShowToolbarButton } from '../src/toolbarVisibility'
+import { createWindowControlsRefresh, WindowControlsGeometry, WindowControlsOverlayLike } from '../src/windowControlsOverlay'
 import { buildDefaultSettingsConfig, QuickCommandsPluginConfigStore } from '../src/pluginConfigStorage'
 import { createDefaultQuickCommandsConfig, defaultQuickCommandsConfig } from '../src/defaults'
 import { migrateLegacyPluginConfig, readLegacyPluginConfig, removeLegacyPluginConfig } from '../src/legacyConfigMigration'
@@ -743,7 +744,7 @@ function testWindowControlsOverlayLayout (): void {
     const drawerSource = fs.readFileSync(path.join(process.cwd(), 'src', 'quickCommands.service.ts'), 'utf8')
     const drawerStyles = fs.readFileSync(path.join(process.cwd(), 'src', 'quickCommands.css'), 'utf8')
     assert(
-        drawerSource.includes('getTitlebarAreaRect()') &&
+        drawerSource.includes('this.windowControlsGeometry.read(') &&
         drawerSource.includes("overlay.addEventListener('geometrychange'") &&
         drawerSource.includes("window.addEventListener('resize'") &&
         drawerSource.includes("setProperty('--tqc-window-controls-width'") &&
@@ -759,6 +760,43 @@ function testWindowControlsOverlayLayout (): void {
         /\.tqc-confirm-backdrop::before\s*\{[^}]*clip-path:\s*polygon[^}]*pointer-events:\s*auto;/s.test(drawerStyles),
         'dialog shading must remain full-height while only its hit layer excludes native window controls',
     )
+    let rect = { x: 0, y: 0, width: 1062, height: 32 }
+    const overlay: WindowControlsOverlayLike = { visible: true, getTitlebarAreaRect: () => rect, addEventListener: () => undefined, removeEventListener: () => undefined }
+    const geometry = new WindowControlsGeometry()
+    const initial = geometry.read(overlay, 1200, false)!
+    assert(initial.width === 138 && initial.height === 32, 'caption exclusion must use valid WCO bounds')
+    overlay.visible = false
+    rect = { x: 0, y: 0, width: 0, height: 0 }
+    assert(geometry.read(overlay, 0, false) === initial, 'minimizing must preserve the last exclusion')
+    overlay.visible = true
+    assert(geometry.read(overlay, 1200, false) === initial, 'restoring with an empty rectangle must not expose caption controls')
+    rect = { x: 0, y: 0, width: 1300, height: 32 }
+    assert(geometry.read(overlay, 1200, false) === initial, 'a rectangle from a stale viewport must not erase the exclusion')
+    rect = { x: 0, y: 0, width: NaN, height: 32 }
+    assert(geometry.read(overlay, 1200, false) === initial, 'invalid native geometry must not reach CSS')
+    rect = { x: 0, y: 0, width: 1462, height: 34 }
+    const maximized = geometry.read(overlay, 1600, false)!
+    assert(maximized.width === 138 && maximized.height === 34, 'restored/maximized bounds must replace the cached exclusion')
+    assert(geometry.read(overlay, 1600, true)!.width === 0, 'fullscreen must allow interaction across the full content area')
+    overlay.visible = false
+    assert(geometry.read(overlay, 1600, false) === maximized, 'leaving fullscreen must retain caption protection while geometry settles')
+
+    const pending = new Map<number, () => void>()
+    let nextId = 0
+    let latest = initial
+    const refresh = createWindowControlsRefresh(
+        () => { latest = geometry.read(overlay, 1200, false)! },
+        callback => { const id = ++nextId; pending.set(id, callback); return id },
+        id => { pending.delete(id) },
+    )
+    refresh()
+    refresh()
+    assert(pending.size === 3, 'repeated focus/restore events must coalesce pending geometry refreshes')
+    overlay.visible = true
+    rect = { x: 0, y: 0, width: 1062, height: 36 }
+    for (const callback of pending.values()) callback()
+    assert(latest.width === 138 && latest.height === 36, 'delayed refresh must recover after restore without a geometrychange/resize event')
+    assert(drawerSource.includes("window.addEventListener('focus'") && drawerSource.includes("document.addEventListener('visibilitychange'") && drawerSource.includes('windowControlsRestoredEvent'), 'focus, visibility and native restore must refresh caption exclusion')
 }
 
 function testDangerChecks (): void {

@@ -1,5 +1,6 @@
 const path = require('path')
 const webpack = require('webpack')
+const { CaptionTooltipAssetsPlugin } = require('./scripts/package-caption-tooltip.cjs')
 
 module.exports = (_environment, argv = {}) => {
   const production = argv.mode === 'production'
@@ -46,9 +47,14 @@ module.exports = (_environment, argv = {}) => {
         },
       ],
     },
-    plugins: [new webpack.DefinePlugin({ __WQC_DEV_BUILD__: JSON.stringify(devBuild) })],
+    plugins: [
+      new webpack.DefinePlugin({ __WQC_DEV_BUILD__: JSON.stringify(devBuild) }),
+      new CaptionTooltipAssetsPlugin(),
+    ],
     externals: [
       'fs',
+      'electron',
+      '@electron/remote',
       'ngx-toastr',
       /^rxjs/,
       /^@angular/,

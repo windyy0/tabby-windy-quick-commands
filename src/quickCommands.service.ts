@@ -1,6 +1,6 @@
 import { Injectable, Optional } from '@angular/core'
 import { SettingsTabComponent } from 'tabby-settings'
-import { AppService, ConfigService, HotkeysService, LogService, Logger, PlatformService } from 'tabby-core'
+import { AppService, ConfigService, HostWindowService, HotkeysService, LogService, Logger, PlatformService } from 'tabby-core'
 import {
     AutomationLogEntry,
     ExecutionMode,
@@ -58,18 +58,13 @@ import {
 import { ActivityLogService } from './activityLog/activityLog.service'
 import { activityLogSizeValue, normalizeActivityLogRetention } from './activityLog/activityLog.retention'
 import { ActivityLogDraft, ActivityLogStatus } from './activityLog/activityLog.types'
+import { createWindowControlsRefresh, WindowControlsGeometry, WindowControlsOverlayLike, windowControlsRestoredEvent } from './windowControlsOverlay'
 
 require('./quickCommands.css')
 
 type TerminalTabLike = ExecutionTarget
 type DrawerFocusArea = 'drawer' | 'terminal'
 type DrawerFocusTarget = 'search' | 'surface'
-
-interface WindowControlsOverlayLike {
-    visible: boolean
-    getTitlebarAreaRect: () => DOMRect
-    addEventListener: (type: 'geometrychange', listener: () => void) => void
-}
 
 interface NavigatorWithWindowControlsOverlay extends Navigator {
     windowControlsOverlay?: WindowControlsOverlayLike
@@ -146,6 +141,12 @@ export class QuickCommandsService {
     private pendingPluginConfigWrite: Record<string, unknown> | null = null
     private pluginConfigWriteTimer: number | null = null
     private windowControlsOverlayBound = false
+    private windowControlsGeometry = new WindowControlsGeometry()
+    private refreshWindowControls = createWindowControlsRefresh(
+        () => this.syncWindowControlsOverlay(),
+        (callback, delay) => window.setTimeout(callback, delay),
+        id => window.clearTimeout(id),
+    )
     private activityLogSizeWarningShown = false
     private readonly pluginConfigWriteDelay = 400
     private runtimeStore: QuickCommandsRuntimeStore
@@ -162,6 +163,7 @@ export class QuickCommandsService {
         private i18n: QuickCommandsI18n,
         private pluginUpdate: QuickCommandsPluginUpdateService,
         @Optional() private hotkeys?: HotkeysService,
+        @Optional() private hostWindow?: HostWindowService,
     ) {
         this.logger = log.create('quick-commands')
         this.runtimeStore = new QuickCommandsRuntimeStore(platform.getConfigPath())
@@ -253,7 +255,7 @@ export class QuickCommandsService {
     private showDrawer (): void {
         this.visible = true
         this.ensureRoot()
-        this.syncWindowControlsOverlay()
+        this.refreshWindowControls()
         // This attribute deliberately has no channel-specific CSS prefix. Both
         // bundles use DOM order to agree which visible drawer owns Ctrl+Enter.
         this.root!.setAttribute('data-windy-quick-commands-drawer', 'open')
@@ -335,8 +337,12 @@ export class QuickCommandsService {
             return
         }
         this.windowControlsOverlayBound = true
-        overlay.addEventListener('geometrychange', () => this.syncWindowControlsOverlay())
-        window.addEventListener('resize', () => this.syncWindowControlsOverlay())
+        overlay.addEventListener('geometrychange', this.refreshWindowControls)
+        window.addEventListener('resize', this.refreshWindowControls)
+        window.addEventListener('focus', this.refreshWindowControls)
+        window.addEventListener('pageshow', this.refreshWindowControls)
+        window.addEventListener(windowControlsRestoredEvent, this.refreshWindowControls)
+        document.addEventListener('visibilitychange', this.refreshWindowControls)
     }
 
     private syncWindowControlsOverlay (): void {
@@ -349,17 +355,11 @@ export class QuickCommandsService {
         if (!overlay) {
             return
         }
-        if (!overlay.visible) {
-            this.root.style.setProperty('--tqc-window-controls-width', '0px')
-            this.root.style.setProperty('--tqc-window-controls-height', '0px')
-            return
+        const exclusion = this.windowControlsGeometry.read(overlay, window.innerWidth, this.hostWindow?.isFullscreen ?? false)
+        if (exclusion) {
+            this.root.style.setProperty('--tqc-window-controls-width', `${exclusion.width}px`)
+            this.root.style.setProperty('--tqc-window-controls-height', `${exclusion.height}px`)
         }
-        const rect = overlay.getTitlebarAreaRect()
-        const controlRightEdge = Math.max(0, rect.x + rect.width)
-        const controlWidth = Math.max(0, window.innerWidth - controlRightEdge)
-        const controlHeight = Math.max(0, rect.y + rect.height)
-        this.root.style.setProperty('--tqc-window-controls-width', `${controlWidth}px`)
-        this.root.style.setProperty('--tqc-window-controls-height', `${controlHeight}px`)
     }
 
     private render (): void {

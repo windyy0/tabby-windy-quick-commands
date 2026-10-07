@@ -1,6 +1,6 @@
-import { NgModule } from '@angular/core'
+import { Inject, NgModule } from '@angular/core'
 import { CommonModule } from '@angular/common'
-import TabbyCoreModule, { ConfigProvider, ConfigService, HotkeyProvider, PlatformService, ToolbarButtonProvider } from 'tabby-core'
+import TabbyCoreModule, { BOOTSTRAP_DATA, BootstrapData, ConfigProvider, ConfigService, HotkeyProvider, PlatformService, ToolbarButtonProvider } from 'tabby-core'
 import { SettingsTabProvider } from 'tabby-settings'
 
 import { createDefaultQuickCommandsConfig, QuickCommandsConfigProvider } from './configProvider'
@@ -14,6 +14,7 @@ import { QuickCommandsRuntimeStore } from './runtimeStorage'
 import { migrateLegacyPluginConfig, readLegacyPluginConfig, removeLegacyPluginConfig } from './legacyConfigMigration'
 import { pluginIdentity } from './pluginIdentity'
 import { QuickCommandsI18n } from './i18n'
+import { initializeCaptionTooltipFix } from './captionTooltipFix'
 import {
     hasTabbyHotkeyConfiguration,
     migrateLegacySettingsHotkey,
@@ -46,6 +47,7 @@ export default class QuickCommandsModule {
         private config: ConfigService,
         platform: PlatformService,
         private i18n: QuickCommandsI18n,
+        @Inject(BOOTSTRAP_DATA) private bootstrapData: BootstrapData,
     ) {
         this.configPath = platform.getConfigPath()
         this.pluginConfigStore = new QuickCommandsPluginConfigStore(this.configPath)
@@ -54,6 +56,7 @@ export default class QuickCommandsModule {
         // LocaleService subscribes to config readiness before us and resolves the
         // actual interface language. Do not persist its temporary startup locale.
         this.config.ready$.subscribe(() => {
+            initializeCaptionTooltipFix(this.bootstrapData, this.configPath, this.config.store.appearance?.frame)
             this.migrateLegacyConfig()
             this.ensurePluginHotkeyDefaults()
             this.pluginConfigStore.initialize(createDefaultQuickCommandsConfig(this.i18n.language))

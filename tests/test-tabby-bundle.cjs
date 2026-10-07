@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 const os = require('node:os')
+const { EventEmitter } = require('node:events')
 const { ReplaySubject, Subject } = require('rxjs')
 const clone = value => JSON.parse(JSON.stringify(value))
 
@@ -17,6 +18,13 @@ function loadBundle (bundlePath, liveNetwork = false, document = { addEventListe
     const events = []
     const windowListeners = new Map()
     const networkRequests = []
+    const ipc = new EventEmitter()
+    const captionFix = {
+        installs: [], detaches: [],
+        installForWindowId (id, options) { this.installs.push({ id, options }); return { installed: true } },
+        detachForWindowId (id) { this.detaches.push(id) },
+    }
+    const remote = { getGlobal: () => ({ getBuiltinModule: () => ({ createRequire: () => () => captionFix }) }) }
     const networkGate = {
         wait: null,
         latestVersion: '9.0.0',
@@ -37,6 +45,7 @@ function loadBundle (bundlePath, liveNetwork = false, document = { addEventListe
     const angular = {
         NgModule: captureMetadata, Component: captureMetadata, Injectable: () => target => target,
         Inject: () => () => {}, Optional: () => () => {}, HostListener: name => () => { hostListeners.push(name) },
+        Input: () => () => {}, Output: () => () => {}, EventEmitter: class extends Subject { emit (value) { this.next(value) } },
     }
     const notes = { version: '9.0.0', 'zh-CN': { title: 'Update', sections: [{ title: 'Changes', items: ['Test update'] }] } }
     const sandbox = {
@@ -46,6 +55,7 @@ function loadBundle (bundlePath, liveNetwork = false, document = { addEventListe
         HTMLTextAreaElement: TestTextAreaElement, setTimeout, clearTimeout,
         Reflect: { metadata: (key, value) => target => { target[key] = value } },
         CustomEvent: class { constructor (type) { this.type = type } },
+        Event: class { constructor (type) { this.type = type } },
         navigator: runtimeOptions.navigator || {},
         window: {
             innerWidth: runtimeOptions.innerWidth ?? 1280,
@@ -97,14 +107,15 @@ function loadBundle (bundlePath, liveNetwork = false, document = { addEventListe
         },
         require: name => name === '@angular/core' ? angular
             : name === '@angular/common' ? { CommonModule: class {} }
-                : name === 'tabby-core' ? core : name === 'tabby-settings' ? settings : require(name),
+                : name === 'tabby-core' ? core : name === 'tabby-settings' ? settings
+                    : name === 'electron' ? { ipcRenderer: ipc } : name === '@electron/remote' ? remote : require(name),
     }
     sandbox.global = sandbox
     vm.runInNewContext(fs.readFileSync(bundlePath, 'utf8'), sandbox)
     sandbox.document = document
     const Module = sandbox.module.exports.default
     const getProvider = type => Module.testMetadata.providers.find(provider => provider.provide === type).useClass
-    return { Module, getProvider, core, settings, hostListeners, events, networkRequests, networkGate, TestHTMLElement, window: sandbox.window }
+    return { Module, getProvider, core, settings, hostListeners, events, networkRequests, networkGate, TestHTMLElement, ipc, captionFix, window: sandbox.window }
 }
 
 function createWindowControlsOverlayHarness () {
@@ -119,6 +130,9 @@ function createWindowControlsOverlayHarness () {
             getTitlebarAreaRect: () => ({ ...state.rect }),
             addEventListener: (name, callback) => {
                 listeners.set(name, [...(listeners.get(name) || []), callback])
+            },
+            removeEventListener: (name, callback) => {
+                listeners.set(name, (listeners.get(name) || []).filter(listener => listener !== callback))
             },
         },
         setGeometry (visible, rect = state.rect) {
@@ -414,8 +428,8 @@ async function exerciseBundle (bundlePath, profilePath, devBuild, language = 'zh
     assert.equal(overlayStyles.get(overlayWidthVariable), '90px', 'window resize must recompute controls width against the new viewport')
     windowControls.setGeometry(false)
     windowControls.dispatch('geometrychange')
-    assert.equal(overlayStyles.get(overlayWidthVariable), '0px', 'hidden WCO must release the reserved controls width')
-    assert.equal(overlayStyles.get(overlayHeightVariable), '0px', 'hidden WCO must release the reserved controls height')
+    assert.equal(overlayStyles.get(overlayWidthVariable), '90px', 'temporarily hidden WCO must preserve the controls exclusion')
+    assert.equal(overlayStyles.get(overlayHeightVariable), '37px', 'temporarily hidden WCO must preserve the controls height')
     service.root = null
     const PluginHotkeyProvider = host.getProvider(host.core.HotkeyProvider)
     const pluginHotkeyDescriptions = await new PluginHotkeyProvider(i18n).provide()
@@ -429,9 +443,31 @@ async function exerciseBundle (bundlePath, profilePath, devBuild, language = 'zh
     assert.ok(normalizedShortcutRail.includes('data-tooltip="Ctrl+Alt+H：'), 'the keyboard icon tooltip must include the current shortcut hint toggle binding')
     assert.match(normalizedBundleSource, /\.tqc-shortcut-rail-icon\s*\{[^}]*pointer-events:\s*auto/s, 'the keyboard icon must receive hover events even though the surrounding hint rail is click-through')
     assert.match(normalizedBundleSource, /\.tqc-root\.tqc-hints-visible \.tqc-drawer\s*\{[^}]*calc\(100vw - 62px\)/s, 'the open drawer must reserve enough viewport width for the shortcut rail')
-    const pluginModule = new host.Module(config, platform, i18n)
+    const moduleBootstrap = { windowID: 1, installedPlugins: [{ packageName, path: path.dirname(path.dirname(bundlePath)) }] }
+    const pluginModule = new host.Module(config, platform, i18n, moduleBootstrap)
     assert.equal(pluginModule.pluginConfigStore.exists(), false, 'temporary startup locale must not be persisted before config readiness')
     config.ready$.next(true)
+    assert.equal(host.captionFix.installs.length, 0, 'caption fix must wait until WCO becomes visible')
+    windowControls.setGeometry(true, { x: 0, y: 0, width: 1010, height: 36 })
+    windowControls.dispatch('geometrychange')
+    const nativeFixEnabled = process.platform === 'win32'
+    assert.equal(host.captionFix.installs.length, nativeFixEnabled ? 1 : 0, 'native caption fix must install for both Windows stable and Dev')
+    assert.equal(windowControls.listenerCount('geometrychange'), 1, 'caption initialization must remove its one-time geometry listener')
+    if (nativeFixEnabled) {
+        assert.equal(host.captionFix.installs[0].options.runtimeDirectory, path.join(profilePath, dataDirectory))
+        assert.equal(host.captionFix.installs[0].options.owner, packageName)
+        service.root = { style: { setProperty: (name, value) => overlayStyles.set(name, value) } }
+        windowControls.setGeometry(true, { x: 0, y: 0, width: 950, height: 34 })
+        host.ipc.emit('windy-caption-window-restored')
+        assert.equal(overlayStyles.get(overlayWidthVariable), '150px', 'native restore must refresh the drawer without geometrychange')
+        assert.equal(overlayStyles.get(overlayHeightVariable), '34px')
+        host.window.dispatchEvent({ type: 'beforeunload' })
+        assert.deepEqual(host.captionFix.detaches, [], 'A beforeunload that can be cancelled must not disable the fix')
+        host.window.dispatchEvent({ type: 'unload' })
+        assert.deepEqual(host.captionFix.detaches, [1], 'renderer unload must detach the native fix')
+        assert.equal(host.ipc.listenerCount('windy-caption-window-restored'), 0, 'renderer unload must remove the restore listener')
+        service.root = null
+    }
     assert.deepEqual(
         clone(config.store.hotkeys[devBuild ? 'windy-command-center-dev-hints' : 'windy-command-center-hints']),
         ['Ctrl-Alt-H'],
@@ -464,7 +500,7 @@ async function exerciseBundle (bundlePath, profilePath, devBuild, language = 'zh
     locale.localeChanged$.next(locale.current)
     assert.equal(service.getCategoryLabel(defaults.commands[0].category), defaults.commands[0].category, 'starter category becomes ordinary user content after creation')
     assert.deepEqual(clone(service.readConfig(true).commands.map(command => command.name)), defaults.commands.map(command => command.name), 'language changes must not translate saved command names')
-    new host.Module(config, platform, i18n)
+    new host.Module(config, platform, i18n, moduleBootstrap)
     assert.equal(fs.readFileSync(pluginModule.pluginConfigStore.configPath, 'utf8'), savedBytes, 'reinitialization must not rewrite an existing library')
     locale.current = language
     locale.localeChanged$.next(language)
