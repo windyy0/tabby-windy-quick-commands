@@ -1,25 +1,23 @@
 {
-  "version": "2.1.4",
+  "version": "2.1.5",
   "zh-CN": {
-    "title": "修复 Windows 标题栏提示重叠",
+    "title": "修复终端 Esc",
     "sections": [
       {
         "title": "修复",
         "items": [
-          "修复 Thin 标题栏按钮的重复提示问题，包括窗口最小化后恢复的情况。",
-          "修复窗口恢复后的抽屉避让，并提高提示修复在页面加载和异常恢复时的稳定性。"
+          "抽屉关闭时，Esc 可正常传给终端。升级会保留已有的焦点切换快捷键。"
         ]
       }
     ]
   },
   "en": {
-    "title": "Fix overlapping Windows titlebar tooltips",
+    "title": "Fix Escape in the terminal",
     "sections": [
       {
         "title": "Fixed",
         "items": [
-          "Fix duplicate tooltips on Thin titlebar buttons, including after minimizing and restoring the window.",
-          "Keep the drawer clear of window controls after restoring the window, and improve tooltip fix stability during page loading and recovery from errors."
+          "Escape reaches the terminal when the drawer is closed. Upgrades preserve existing focus shortcuts."
         ]
       }
     ]

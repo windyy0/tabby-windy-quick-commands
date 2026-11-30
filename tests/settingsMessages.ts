@@ -306,11 +306,11 @@ export async function testSettingsMessages (): Promise<void> {
         assert.equal(settings.filteredPluginHotkeyDefinitions.length, 4, 'clearing shortcut search must restore every plugin action')
         await settings.clearPluginHotkey('switchFocus')
         assert.equal(settings.getPluginHotkeys('switchFocus').length, 0)
-        assert.deepEqual(pluginHotkeys.readPluginHotkeyBindings(settings.tabbyConfig.store.hotkeys, 'switchFocus'), [], 'Clear must save plugin shortcuts immediately')
+        assert.deepEqual(pluginHotkeys.readPluginHotkeyBindings(settings.tabbyConfig.store, 'switchFocus'), [], 'Clear must save plugin shortcuts immediately')
         assert.equal(settings.pluginHotkeyDraftDirty, false)
         settings.closePluginHotkeyDialog()
         assert.equal(settings.pluginHotkeyDialogOpen, false)
-        assert.deepEqual(pluginHotkeys.readPluginHotkeyBindings(settings.tabbyConfig.store.hotkeys, 'switchFocus'), [], 'closing must retain immediately saved changes')
+        assert.deepEqual(pluginHotkeys.readPluginHotkeyBindings(settings.tabbyConfig.store, 'switchFocus'), [], 'closing must retain immediately saved changes')
 
         const toggleHotkeyId = pluginHotkeys.getPluginHotkeyDefinition('toggleDrawer').id
         settings.tabbyConfig.store.hotkeys[toggleHotkeyId] = 'Ctrl-Alt-Z'

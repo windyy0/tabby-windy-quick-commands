@@ -39,6 +39,7 @@ import {
     parsePluginHotkeyExport,
     PluginHotkeyAction,
     PluginHotkeyBinding,
+    PluginHotkeyConfig,
     PluginHotkeyDefinition,
     pluginHotkeyBindingId,
     pluginHotkeyDefinitions,
@@ -4196,9 +4197,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
             } else {
                 this.recordingShortcutAttempted = true
                 this.recordingPrimaryKeyId = keyId
-                this.recordingShortcutCandidate = shortcutFromKeyboardEvent(event) || (
-                    action === 'switchFocus' && event.key === 'Escape' ? 'Escape' : ''
-                )
+                this.recordingShortcutCandidate = shortcutFromKeyboardEvent(event, action === 'switchFocus' && event.key === 'Escape')
             }
         }
         this.changeDetector.markForCheck()
@@ -4905,7 +4904,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
         }
         const payload = this.pluginConfigStore.exportPayload({
             ...this.root,
-            pluginHotkeys: buildPluginHotkeyExport(this.tabbyConfig.store?.hotkeys),
+            pluginHotkeys: buildPluginHotkeyExport(this.tabbyConfig.store),
         })
         const text = JSON.stringify(payload, null, 2)
         const fileName = this.renderExportConfigFileName(fileNamePattern)
@@ -5021,7 +5020,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
         if (!imported) {
             return
         }
-        const previousHotkeys = buildPluginHotkeyExport(this.tabbyConfig.store?.hotkeys)
+        const previousHotkeys = buildPluginHotkeyExport(this.tabbyConfig.store)
         if (imported.pluginHotkeys !== undefined) {
             let hotkeys: PluginHotkeyExport
             try {
@@ -5104,7 +5103,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
     async restoreDefaultSettings (): Promise<void> {
         if (!this.resetDefaultsConfirmOpen || this.resetInitialConfirmOpen) { return }
         const restored = buildDefaultSettingsConfig(this.root, defaultQuickCommandsConfig)
-        const previousHotkeys = buildPluginHotkeyExport(this.tabbyConfig.store?.hotkeys)
+        const previousHotkeys = buildPluginHotkeyExport(this.tabbyConfig.store)
         const hotkeysRestored = await this.persistPluginHotkeyExport(buildDefaultPluginHotkeyExport(), '恢复失败')
         const success = hotkeysRestored && this.applyImportedConfig(restored, '恢复失败')
         if (hotkeysRestored && !success) {
@@ -5129,7 +5128,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
         if (this.pluginHotkeyDraft) {
             return this.pluginHotkeyDraft.actions[action]
         }
-        return readPluginHotkeyBindings(this.tabbyConfig.store?.hotkeys, action)
+        return readPluginHotkeyBindings(this.tabbyConfig.store, action)
     }
 
     get configuredPluginHotkeyActionCount (): number {
@@ -5201,7 +5200,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
     get pluginHotkeyDraftDirty (): boolean {
         return Boolean(this.pluginHotkeyDraft) &&
             this.pluginHotkeyExportId(this.pluginHotkeyDraft!) !== this.pluginHotkeyExportId(
-                buildPluginHotkeyExport(this.tabbyConfig.store?.hotkeys),
+                buildPluginHotkeyExport(this.tabbyConfig.store),
             )
     }
 
@@ -5608,7 +5607,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
         }
 
         const commands = this.getCommandHotkeyDraftCommands()
-        const hotkeys = this.getPluginHotkeyConflictSource()
+        const config = this.getPluginHotkeyConflictSource()
         const pluginActions = new Map<PluginHotkeyAction, string>()
         const pluginBindings = new Map<string, string>()
         const pluginByBinding = new Map<string, PluginHotkeyDefinition>()
@@ -5619,7 +5618,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
                     pluginByBinding.set(bindingId, definition)
                 }
                 const conflict = findPluginHotkeyConflict(
-                    hotkeys,
+                    config,
                     commands,
                     definition.action,
                     binding,
@@ -5648,7 +5647,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
         const tabbyByShortcut = new Map<string, string>()
         const configuredTabbyHotkeys = [
             ...reservedTabbyShortcuts,
-            ...flattenHotkeysConfig(hotkeys)
+            ...flattenHotkeysConfig(config.hotkeys)
                 .filter(item => !pluginIds.has(item.name))
                 .map(item => ({ shortcut: item.shortcut, name: item.name })),
         ]
@@ -5701,7 +5700,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
     }
 
     private reloadPluginHotkeyDraft (): void {
-        this.pluginHotkeyDraft = this.clonePluginHotkeyExport(buildPluginHotkeyExport(this.tabbyConfig.store?.hotkeys))
+        this.pluginHotkeyDraft = this.clonePluginHotkeyExport(buildPluginHotkeyExport(this.tabbyConfig.store))
         this.invalidateHotkeyConflictCache()
     }
 
@@ -5716,7 +5715,7 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
         if (!this.pluginHotkeyDraft || !this.commandHotkeyDraft) { return false }
         const pluginChanged = this.pluginHotkeyDraftDirty
         const commandsChanged = this.commandHotkeyDraftDirty
-        const previousPluginHotkeys = buildPluginHotkeyExport(this.tabbyConfig.store?.hotkeys)
+        const previousPluginHotkeys = buildPluginHotkeyExport(this.tabbyConfig.store)
         if (pluginChanged) {
             const pluginSaved = await this.persistPluginHotkeyExport(this.clonePluginHotkeyExport(this.pluginHotkeyDraft))
             if (!pluginSaved) { return false }
@@ -5749,8 +5748,11 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
         return success
     }
 
-    private getPluginHotkeyConflictSource (): Record<string, unknown> {
-        const source = this.cloneHotkeyConfig(this.tabbyConfig.store?.hotkeys || {})
+    private getPluginHotkeyConflictSource (): PluginHotkeyConfig {
+        const source: PluginHotkeyConfig = {
+            hotkeys: this.cloneHotkeyConfig(this.tabbyConfig.store?.hotkeys || {}),
+            [pluginIdentity.focusHotkeysConfigKey]: this.tabbyConfig.store?.[pluginIdentity.focusHotkeysConfigKey],
+        }
         if (this.pluginHotkeyDraft) {
             applyPluginHotkeyExport(source, this.pluginHotkeyDraft)
         }
@@ -5791,18 +5793,16 @@ export class QuickCommandsSettingsTabComponent implements AfterViewInit, OnDestr
         value: PluginHotkeyExport,
         failureMessage = '快捷键保存失败',
     ): Promise<boolean> {
-        if (!this.tabbyConfig.store.hotkeys || typeof this.tabbyConfig.store.hotkeys !== 'object') {
-            this.tabbyConfig.store.hotkeys = {}
-        }
-        const previous = buildPluginHotkeyExport(this.tabbyConfig.store.hotkeys)
-        applyPluginHotkeyExport(this.tabbyConfig.store.hotkeys, value)
+        const config = this.tabbyConfig.store
+        const previous = buildPluginHotkeyExport(config)
+        applyPluginHotkeyExport(config, value)
         this.invalidateHotkeyConflictCache()
         try {
             await this.tabbyConfig.save()
             this.changeDetector.markForCheck()
             return true
         } catch (error) {
-            applyPluginHotkeyExport(this.tabbyConfig.store.hotkeys, previous)
+            applyPluginHotkeyExport(config, previous)
             this.invalidateHotkeyConflictCache()
             const detail = this.i18n.text(error instanceof Error ? error.message : String(error))
             this.showConfigMessage(failureMessage, detail)

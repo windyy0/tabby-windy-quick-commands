@@ -310,8 +310,6 @@ const englishPhrases: Record<string, string> = {
     '显示/隐藏快速命令（Dev）': 'Show/hide Quick Commands (Dev)',
     '显示/隐藏快速命令': 'Show/hide Quick Commands',
     '打开快速命令设置': 'Open Quick Commands settings',
-    '切换快速命令焦点（Dev）': 'Switch Quick Commands focus (Dev)',
-    '切换快速命令焦点': 'Switch Quick Commands focus',
     '显示/隐藏快捷键提示（Dev）': 'Show/hide shortcut hints (Dev)',
     '显示/隐藏快捷键提示': 'Show/hide shortcut hints',
     '隐藏/显示快捷键提示': 'Hide/show shortcut hints',

@@ -65,6 +65,7 @@ import {
     buildPluginHotkeyExport,
     findPluginHotkeyConflict,
     getPluginHotkeyDefinition,
+    migrateLegacyFocusHotkey,
     migrateLegacySettingsHotkey,
     parsePluginHotkeyExport,
     pluginHotkeyBindingToTabby,
@@ -633,7 +634,8 @@ function testShortcuts (): void {
     assert(JSON.stringify(defaults.actions.toggleDrawer) === JSON.stringify([]), 'global plugin actions should remain opt-in by default')
     assert(JSON.stringify(defaults.actions.toggleHints) === JSON.stringify(['Ctrl+Alt+H']), 'shortcut hint toggling should default to Ctrl+Alt+H')
     const hotkeys: Record<string, unknown> = {}
-    applyPluginHotkeyExport(hotkeys, {
+    const config = { hotkeys }
+    applyPluginHotkeyExport(config, {
         version: 1,
         actions: {
             toggleDrawer: ['Ctrl+Alt+Q'],
@@ -642,13 +644,16 @@ function testShortcuts (): void {
             toggleHints: ['Ctrl+Alt+H'],
         },
     })
-    const exported = buildPluginHotkeyExport(hotkeys)
+    const exported = buildPluginHotkeyExport(config)
     const settingsIdentity = getPluginIdentity(false)
+    assert(!Object.prototype.hasOwnProperty.call(hotkeys, settingsIdentity.legacyFocusHotkeyId), 'importing a focus binding must not register a native Tabby hotkey')
+    assert(JSON.stringify(exported.actions.switchFocus) === JSON.stringify(['Escape']), 'scoped focus bindings must round-trip through export')
+    assert(findPluginHotkeyConflict(config, [], 'toggleDrawer', 'Escape').includes('切换抽屉/终端焦点'), 'scoped bindings must still participate in plugin conflict checks')
     assert(getPluginHotkeyDefinition('openSettings').id === `settings-tab.${settingsIdentity.settingsTabId}`, 'the settings shortcut must use Tabby\'s standard settings-tab action')
     assert(JSON.stringify((hotkeys['settings-tab'] as Record<string, unknown>)[settingsIdentity.settingsTabId]) === JSON.stringify([['Ctrl-K', 'Ctrl-Q']]), 'the settings shortcut must be stored at Tabby\'s nested settings-tab path')
     assert(JSON.stringify(exported.actions.openSettings) === JSON.stringify([['Ctrl+K', 'Ctrl+Q']]), 'plugin hotkey export should preserve multi-stroke bindings')
-    assert(JSON.stringify(readPluginHotkeyBindings(hotkeys, 'toggleDrawer')) === JSON.stringify(['Ctrl+Alt+Q']), 'plugin hotkey export should use the configured toggle binding')
-    assert(JSON.stringify(readPluginHotkeyBindings(hotkeys, 'toggleHints')) === JSON.stringify(['Ctrl+Alt+H']), 'plugin hotkey export should include shortcut hint toggling')
+    assert(JSON.stringify(readPluginHotkeyBindings(config, 'toggleDrawer')) === JSON.stringify(['Ctrl+Alt+Q']), 'plugin hotkey export should use the configured toggle binding')
+    assert(JSON.stringify(readPluginHotkeyBindings(config, 'toggleHints')) === JSON.stringify(['Ctrl+Alt+H']), 'plugin hotkey export should include shortcut hint toggling')
     assert(JSON.stringify(hotkeys[getPluginHotkeyDefinition('toggleHints').id]) === JSON.stringify(['Ctrl-Alt-H']), 'plugin hotkeys should be stored in Tabby native dash-separated format')
     assert(pluginHotkeyBindingToTabby('Meta+K', 'win32') === 'Win-K', 'Windows Meta shortcuts must serialize using Tabby\'s Win token')
     assert(pluginHotkeyBindingToTabby('Meta+Alt+K', 'darwin') === '⌘-⌥-K', 'macOS shortcuts must serialize using Tabby\'s native modifier tokens')
@@ -656,32 +661,58 @@ function testShortcuts (): void {
     const scalarHotkeys: Record<string, unknown> = {
         [getPluginHotkeyDefinition('toggleDrawer').id]: 'Win-K',
     }
-    assert(JSON.stringify(readPluginHotkeyBindings(scalarHotkeys, 'toggleDrawer')) === JSON.stringify(['Meta+K']), 'valid scalar Tabby hotkeys must be preserved instead of falling back to defaults')
-    const scalarExport = buildPluginHotkeyExport(scalarHotkeys)
+    assert(JSON.stringify(readPluginHotkeyBindings({ hotkeys: scalarHotkeys }, 'toggleDrawer')) === JSON.stringify(['Meta+K']), 'valid scalar Tabby hotkeys must be preserved instead of falling back to defaults')
+    const scalarExport = buildPluginHotkeyExport({ hotkeys: scalarHotkeys })
     assert(JSON.stringify(parsePluginHotkeyExport(scalarExport)) === JSON.stringify(scalarExport), 'scalar Tabby hotkeys must survive export validation')
     const minusHotkeys: Record<string, unknown> = {}
     writeTabbyHotkeyBindings(minusHotkeys, getPluginHotkeyDefinition('toggleDrawer').id, ['Ctrl+Minus'])
     assert(JSON.stringify(minusHotkeys[getPluginHotkeyDefinition('toggleDrawer').id]) === JSON.stringify(['Ctrl--']), 'Minus must serialize to Tabby\'s native trailing-dash form')
-    assert(JSON.stringify(readPluginHotkeyBindings(minusHotkeys, 'toggleDrawer')) === JSON.stringify(['Ctrl+Minus']), 'Minus bindings must round-trip through Tabby configuration')
+    assert(JSON.stringify(readPluginHotkeyBindings({ hotkeys: minusHotkeys }, 'toggleDrawer')) === JSON.stringify(['Ctrl+Minus']), 'Minus bindings must round-trip through Tabby configuration')
     assert(JSON.stringify(parsePluginHotkeyExport(exported)) === JSON.stringify(exported), 'exported plugin hotkeys should round-trip through validation')
     const migratedHotkeys: Record<string, unknown> = {
         [settingsIdentity.legacySettingsHotkeyId]: ['Ctrl-P'],
     }
     assert(migrateLegacySettingsHotkey(migratedHotkeys, settingsIdentity.settingsHotkeyId, settingsIdentity.legacySettingsHotkeyId), 'legacy custom settings shortcuts should migrate once')
-    assert(JSON.stringify(readPluginHotkeyBindings(migratedHotkeys, 'openSettings')) === JSON.stringify(['Ctrl+P']), 'migration must preserve the existing settings shortcut')
+    assert(JSON.stringify(readPluginHotkeyBindings({ hotkeys: migratedHotkeys }, 'openSettings')) === JSON.stringify(['Ctrl+P']), 'migration must preserve the existing settings shortcut')
     assert(JSON.stringify(migratedHotkeys[settingsIdentity.legacySettingsHotkeyId]) === JSON.stringify([]), 'migration must clear the legacy custom action')
     const emptyStandardHotkeys: Record<string, unknown> = {
         'settings-tab': { [settingsIdentity.settingsTabId]: [] },
         [settingsIdentity.legacySettingsHotkeyId]: ['Ctrl-P'],
     }
     assert(migrateLegacySettingsHotkey(emptyStandardHotkeys, settingsIdentity.settingsHotkeyId, settingsIdentity.legacySettingsHotkeyId), 'an empty standard Tabby action should still accept the legacy binding')
-    assert(JSON.stringify(readPluginHotkeyBindings(emptyStandardHotkeys, 'openSettings')) === JSON.stringify(['Ctrl+P']), 'migration must replace an empty standard action with the existing legacy shortcut')
+    assert(JSON.stringify(readPluginHotkeyBindings({ hotkeys: emptyStandardHotkeys }, 'openSettings')) === JSON.stringify(['Ctrl+P']), 'migration must replace an empty standard action with the existing legacy shortcut')
     const preferredStandardHotkeys: Record<string, unknown> = {
         'settings-tab': { [settingsIdentity.settingsTabId]: ['F8'] },
         [settingsIdentity.legacySettingsHotkeyId]: ['Ctrl-P'],
     }
     assert(migrateLegacySettingsHotkey(preferredStandardHotkeys, settingsIdentity.settingsHotkeyId, settingsIdentity.legacySettingsHotkeyId), 'stale legacy settings shortcuts should still be cleaned up')
-    assert(JSON.stringify(readPluginHotkeyBindings(preferredStandardHotkeys, 'openSettings')) === JSON.stringify(['F8']), 'an existing standard Tabby shortcut must win over the legacy action')
+    assert(JSON.stringify(readPluginHotkeyBindings({ hotkeys: preferredStandardHotkeys }, 'openSettings')) === JSON.stringify(['F8']), 'an existing standard Tabby shortcut must win over the legacy action')
+    for (const [legacy, expected] of [
+        ['Escape', ['Escape']],
+        [[], []],
+        [['Win-Alt-F6', ['Ctrl-K', 'Escape']], ['Meta+Alt+F6', ['Ctrl+K', 'Escape']]],
+        [['WheelUp', 'Ctrl-MiddleClick', 'Ctrl-K-Q', 'Ctrl---F9', ['F6', 'WheelLeft']],
+            ['WheelUp', 'Ctrl+MiddleClick', 'Ctrl+K+Q', 'Ctrl+Minus+F9', ['F6', 'WheelLeft']]],
+    ]) {
+        const legacyFocusConfig = { hotkeys: { [settingsIdentity.legacyFocusHotkeyId]: legacy } }
+        assert(migrateLegacyFocusHotkey(legacyFocusConfig), 'old focus bindings must be migrated')
+        assert(JSON.stringify(readPluginHotkeyBindings(legacyFocusConfig, 'switchFocus')) === JSON.stringify(expected), 'migration must preserve custom, sequential and cleared focus bindings')
+        assert(legacyFocusConfig.hotkeys[settingsIdentity.legacyFocusHotkeyId] === null, 'migration must remove the focus binding from Tabby matching')
+        assert(!migrateLegacyFocusHotkey(legacyFocusConfig), 'focus migration must be idempotent')
+        const legacyExport = buildPluginHotkeyExport(legacyFocusConfig)
+        assert(JSON.stringify(parsePluginHotkeyExport(legacyExport).actions.switchFocus) === JSON.stringify(expected), 'migrated Tabby bindings must survive backup and restore')
+    }
+    const staleFocusConfig = {
+        hotkeys: { [settingsIdentity.legacyFocusHotkeyId]: ['Escape'] },
+        [settingsIdentity.focusHotkeysConfigKey]: [],
+    }
+    assert(migrateLegacyFocusHotkey(staleFocusConfig), 'stale native focus bindings must still be removed')
+    assert(readPluginHotkeyBindings(staleFocusConfig, 'switchFocus').length === 0, 'stale native bindings must not overwrite an explicit scoped binding')
+    const modifierOrderConfig = {
+        hotkeys: { nativeAction: ['Win-Alt-F6'] },
+        [settingsIdentity.focusHotkeysConfigKey]: ['Alt+Meta+F6'],
+    }
+    assert(findPluginHotkeyConflict(modifierOrderConfig, [], 'switchFocus', 'Alt+Meta+F6').includes('nativeAction'), 'native and scoped bindings must conflict regardless of modifier order')
     const migratedThreeActionExport = parsePluginHotkeyExport({
         version: 1,
         actions: { toggleDrawer: [], openSettings: [], switchFocus: ['Escape'] },
@@ -709,9 +740,9 @@ function testShortcuts (): void {
         }
         assert(rejectedUnsafeBinding, `plugin hotkey import should reject unsafe binding ${invalid}`)
     }
-    assert(findPluginHotkeyConflict(hotkeys, [], 'toggleDrawer', 'Ctrl+Shift+P').includes('Tabby'), 'plugin action shortcuts should report reserved Tabby conflicts')
-    assert(findPluginHotkeyConflict(hotkeys, [{ name: 'Deploy', shortcut: 'Ctrl+Alt+D' }], 'toggleDrawer', 'Ctrl+Alt+D').includes('Deploy'), 'plugin action shortcuts should report command conflicts')
-    assert(findPluginHotkeyConflict(hotkeys, [], 'toggleDrawer', 'Ctrl+Enter').includes('抽屉操作'), 'plugin action shortcuts must reject drawer-owned execution shortcuts')
+    assert(findPluginHotkeyConflict(config, [], 'toggleDrawer', 'Ctrl+Shift+P').includes('Tabby'), 'plugin action shortcuts should report reserved Tabby conflicts')
+    assert(findPluginHotkeyConflict(config, [{ name: 'Deploy', shortcut: 'Ctrl+Alt+D' }], 'toggleDrawer', 'Ctrl+Alt+D').includes('Deploy'), 'plugin action shortcuts should report command conflicts')
+    assert(findPluginHotkeyConflict(config, [], 'toggleDrawer', 'Ctrl+Enter').includes('抽屉操作'), 'plugin action shortcuts must reject drawer-owned execution shortcuts')
 }
 
 function testCategoryLayout (): void {

@@ -3,6 +3,9 @@ export interface ShortcutConflict {
     name: string
 }
 
+const shortcutModifiers = new Set(['Ctrl', 'Alt', 'Shift', 'Meta'])
+const pointerShortcutKeys = new Set(['MiddleClick', 'Wheel', 'WheelUp', 'WheelDown', 'WheelLeft', 'WheelRight'])
+
 export const reservedTabbyShortcuts: Array<{ shortcut: string, name: string }> = [
     { shortcut: 'Ctrl+Shift+P', name: 'Tabby 命令面板' },
     { shortcut: 'Ctrl+Shift+E', name: 'Tabby 配置选择器' },
@@ -29,17 +32,24 @@ export const reservedTabbyShortcuts: Array<{ shortcut: string, name: string }> =
     { shortcut: 'Alt+0', name: '切换到标签 10' },
 ]
 
-export function shortcutFromKeyboardEvent (event: KeyboardEvent): string {
-    const key = normalizeShortcutEventKey(event)
+export function shortcutFromKeyboardEvent (event: KeyboardEvent, allowUnmodified = false): string {
+    const key = shortcutKeyFromKeyboardEvent(event)
     if (!key) {
         return ''
     }
 
     const functionKey = /^F\d{1,2}$/.test(key)
-    if (!event.ctrlKey && !event.altKey && !event.metaKey && !functionKey) {
+    if (!allowUnmodified && !event.ctrlKey && !event.altKey && !event.metaKey && !functionKey) {
         return ''
     }
 
+    return shortcutFromKey(event, key)
+}
+
+export function shortcutFromKey (
+    event: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>,
+    key: string,
+): string {
     const parts: string[] = []
     if (event.ctrlKey) {
         parts.push('Ctrl')
@@ -68,8 +78,7 @@ export function isValidShortcut (shortcut: string, allowPlainEscape = false): bo
     if (new Set(parts).size !== parts.length) {
         return false
     }
-    const modifiers = new Set(['Ctrl', 'Alt', 'Shift', 'Meta'])
-    const primaryKeys = parts.filter(part => !modifiers.has(part))
+    const primaryKeys = parts.filter(part => !shortcutModifiers.has(part))
     if (primaryKeys.length !== 1) {
         return false
     }
@@ -86,6 +95,17 @@ export function isValidShortcut (shortcut: string, allowPlainEscape = false): bo
         return true
     }
     return parts.includes('Ctrl') || parts.includes('Alt') || parts.includes('Meta')
+}
+
+export function isValidImportedFocusStroke (stroke: string): boolean {
+    const parts = normalizeShortcut(stroke).split('+').filter(Boolean)
+    const primaryKeys = parts.filter(part => !shortcutModifiers.has(part))
+    return primaryKeys.length > 0 && new Set(parts).size === parts.length &&
+        primaryKeys.every(key => !/^F\d+$/.test(key) || /^F([1-9]|1\d|2[0-4])$/.test(key))
+}
+
+export function isPointerShortcutKey (key: string): boolean {
+    return pointerShortcutKeys.has(key)
 }
 
 export function normalizeShortcutKey (key: string): string {
@@ -112,7 +132,7 @@ export function normalizeShortcut (shortcut: string): string {
     if (source === '-') {
         source = 'Minus'
     } else {
-        source = source.replace(/\+-(?=$)/, '+Minus').replace(/--(?=$)/, '-Minus')
+        source = source.replace(/\+-(?=$)/, '+Minus').replace(/---(?=.)/g, '-Minus-').replace(/^--(?=.)/, 'Minus-').replace(/--(?=$)/, '-Minus')
     }
     return source
         .replace(/[－–—-]/g, '+')
@@ -189,7 +209,7 @@ function normalizeSpecialKey (key: string): string {
     return aliases[lower] || ''
 }
 
-function normalizeShortcutEventKey (event: KeyboardEvent): string {
+export function shortcutKeyFromKeyboardEvent (event: KeyboardEvent): string {
     const codeAliases: Record<string, string> = {
         Comma: ',',
         Period: '.',

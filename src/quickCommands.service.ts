@@ -25,10 +25,13 @@ import {
 import {
     findShortcutConflict,
     flattenHotkeysConfig,
+    isPointerShortcutKey,
     isValidShortcut,
     normalizeShortcut,
     normalizeShortcutKey,
     shortcutFromKeyboardEvent,
+    shortcutFromKey,
+    shortcutKeyFromKeyboardEvent,
 } from './shortcutManager'
 import { shouldHandleDelegatedAction } from './delegatedClick'
 import { getDangerCheck } from './safety'
@@ -92,6 +95,10 @@ export class QuickCommandsService {
     private filter = ''
     private focusArea: DrawerFocusArea = 'terminal'
     private drawerFocusTarget: DrawerFocusTarget = 'search'
+    private pendingFocusHotkey: string[][] | null = null
+    private handledFocusHotkeyKey = ''
+    private focusPressedKeys = new Map<string, string>()
+    private listeningForFocusPointer = false
     private focusAreaBeforeRootClick: DrawerFocusArea | null = null
     private searchReturnCategory: string | null = null
     private searchReturnCommandId: string | null = null
@@ -188,6 +195,11 @@ export class QuickCommandsService {
             this.render()
         })
         window.addEventListener('beforeunload', () => this.persistPluginConfig())
+        window.addEventListener('blur', () => this.resetFocusHotkey())
+        this.config.changed$?.subscribe(() => {
+            this.resetFocusHotkey()
+            this.updateFocusPointerListeners()
+        })
         window.addEventListener(pluginDataResetEvent, () => {
             this.cancelScheduledPluginConfigWrite()
             this.pluginConfigDirty = false
@@ -205,6 +217,7 @@ export class QuickCommandsService {
             this.close()
         })
         document.addEventListener('keydown', event => this.handleDocumentKeyDown(event), true)
+        document.addEventListener('keyup', event => this.focusPressedKeys.delete(event.code || event.key), true)
         document.addEventListener('click', event => this.handleDocumentClick(event))
         document.addEventListener('focusin', event => this.handleDocumentFocusIn(event))
         this.i18n.localeChanged$.subscribe(() => {
@@ -253,7 +266,9 @@ export class QuickCommandsService {
     }
 
     private showDrawer (): void {
+        this.resetFocusHotkey()
         this.visible = true
+        this.updateFocusPointerListeners()
         this.ensureRoot()
         this.refreshWindowControls()
         // This attribute deliberately has no channel-specific CSS prefix. Both
@@ -285,7 +300,9 @@ export class QuickCommandsService {
 
     close (): void {
         this.persistPluginConfig()
+        this.resetFocusHotkey()
         this.visible = false
+        this.updateFocusPointerListeners()
         this.root?.removeAttribute('data-windy-quick-commands-drawer')
         this.pendingExecutionId = null
         this.pendingDeleteId = null
@@ -3589,31 +3606,37 @@ export class QuickCommandsService {
     }
 
     private handleDocumentKeyDown (event: KeyboardEvent): void {
-        if (event.defaultPrevented || event.repeat || event.isComposing) {
+        if (
+            event.defaultPrevented || event.isComposing ||
+            document.documentElement?.hasAttribute('data-windy-quick-commands-hotkey-recording') ||
+            (this.visible && event.target instanceof HTMLElement && event.target.matches('[data-role="shortcut-input"]'))
+        ) {
+            this.resetFocusHotkey()
             return
         }
 
-        if (document.documentElement?.hasAttribute('data-windy-quick-commands-hotkey-recording')) {
+        const foregroundDrawer = this.visible && this.isForegroundDrawer()
+        const key = event.code || event.key
+        if (event.repeat) {
+            if (foregroundDrawer && this.handledFocusHotkeyKey === key) {
+                event.preventDefault()
+                event.stopImmediatePropagation()
+            }
             return
         }
-
-        if (this.visible && event.target instanceof HTMLElement && event.target.matches('[data-role="shortcut-input"]')) {
-            return
-        }
-
+        this.handledFocusHotkeyKey = ''
         if (this.visible && this.isCopyShortcut(event) && this.hasPluginTextSelection(event.target)) {
+            this.resetFocusHotkey()
             event.stopImmediatePropagation()
             return
         }
 
         const shortcut = shortcutFromKeyboardEvent(event)
-        const focusShortcut = shortcut || (event.key === 'Escape' ? 'Escape' : '')
-        if (
-            this.visible &&
-            this.isForegroundDrawer() &&
-            event.key === 'Escape' &&
-            this.hasBlockingOverlay()
-        ) {
+        const blockingOverlay = foregroundDrawer && this.hasBlockingOverlay()
+        if (!foregroundDrawer || blockingOverlay) {
+            this.resetFocusHotkey()
+        }
+        if (blockingOverlay && event.key === 'Escape') {
             if (this.dismissTopOverlay()) {
                 event.preventDefault()
                 event.stopImmediatePropagation()
@@ -3627,37 +3650,26 @@ export class QuickCommandsService {
             return
         }
         if (shortcut && this.getActionShortcuts('openSettings').includes(shortcut)) {
+            this.resetFocusHotkey()
             event.preventDefault()
             event.stopImmediatePropagation()
             this.openSettings()
             return
         }
         if (
-            this.visible &&
-            this.isForegroundDrawer() &&
+            foregroundDrawer &&
             shortcut &&
             this.getActionShortcuts('toggleHints').includes(shortcut)
         ) {
+            this.resetFocusHotkey()
             event.preventDefault()
             event.stopImmediatePropagation()
             this.toggleOperationHints()
             return
         }
-        if (
-            this.visible &&
-            this.isForegroundDrawer() &&
-            focusShortcut &&
-            this.getActionShortcuts('switchFocus').includes(focusShortcut)
-        ) {
-            if (this.hasBlockingOverlay()) {
-                return
-            }
-            event.preventDefault()
-            // Capture single-stroke focus switching before xterm can consume it.
-            // Stopping propagation also prevents Tabby's document hotkey listener
-            // from emitting the same action and toggling the focus twice.
-            event.stopImmediatePropagation()
-            this.toggleFocusArea()
+        if (foregroundDrawer && !blockingOverlay && this.matchesFocusKeyboardHotkey(event)) {
+            this.handledFocusHotkeyKey = key
+            this.handleFocusHotkey(event)
             return
         }
 
@@ -4001,10 +4013,86 @@ export class QuickCommandsService {
     }
 
     private getActionShortcuts (action: PluginHotkeyAction): string[] {
-        return readPluginHotkeyBindings(this.config.store?.hotkeys, action)
+        return readPluginHotkeyBindings(this.config.store, action)
             .filter((binding): binding is string => typeof binding === 'string')
-            .map(binding => normalizeShortcut(binding))
-            .filter(Boolean)
+    }
+
+    private resetFocusHotkey (): void {
+        this.pendingFocusHotkey = null
+        this.handledFocusHotkeyKey = ''
+        this.focusPressedKeys.clear()
+    }
+
+    private matchesFocusKeyboardHotkey (event: KeyboardEvent): boolean {
+        const key = shortcutKeyFromKeyboardEvent(event)
+        // Tabby recorded the physical key for shifted digits and non-Latin layouts.
+        const physicalKey = /^(?:Key|Digit)([A-Z0-9])$/.exec(event.code)?.[1]
+        const nativeKey = physicalKey && !/^[A-Za-z]$/.test(event.key) ? physicalKey : key
+        if (nativeKey) {
+            this.focusPressedKeys.set(event.code || event.key, nativeKey)
+        }
+        return this.matchesFocusHotkey(event, [key, nativeKey, [...this.focusPressedKeys.values()].join('+')])
+    }
+
+    private updateFocusPointerListeners (): void {
+        const needsPointer = this.visible && readPluginHotkeyBindings(this.config.store, 'switchFocus').some(binding => (
+            (Array.isArray(binding) ? binding : [binding]).some(stroke => stroke.split('+').some(isPointerShortcutKey))
+        ))
+        if (needsPointer === this.listeningForFocusPointer) { return }
+        this.listeningForFocusPointer = needsPointer
+        if (needsPointer) {
+            document.addEventListener('wheel', this.handleFocusPointer, { capture: true, passive: false })
+            document.addEventListener('auxclick', this.handleFocusPointer, true)
+        } else {
+            document.removeEventListener('wheel', this.handleFocusPointer, true)
+            document.removeEventListener('auxclick', this.handleFocusPointer, true)
+        }
+    }
+
+    private handleFocusPointer = (event: MouseEvent): void => {
+        if (
+            event.defaultPrevented || !this.isForegroundDrawer() || this.hasBlockingOverlay() ||
+            document.documentElement?.hasAttribute('data-windy-quick-commands-hotkey-recording')
+        ) { return }
+
+        let key = 'MiddleClick'
+        if (event.type === 'wheel') {
+            const { deltaX, deltaY } = event as WheelEvent
+            if (Math.abs(deltaY) >= Math.abs(deltaX) && deltaY !== 0) {
+                key = deltaY < 0 ? 'WheelUp' : 'WheelDown'
+            } else {
+                key = deltaX ? (deltaX < 0 ? 'WheelLeft' : 'WheelRight') : 'Wheel'
+            }
+        } else if (event.button !== 1) {
+            return
+        }
+        const chord = [...this.focusPressedKeys.values(), key].join('+')
+        if (this.matchesFocusHotkey(event, [key, chord])) {
+            this.handleFocusHotkey(event)
+        }
+    }
+
+    private matchesFocusHotkey (event: KeyboardEvent | MouseEvent, keys: string[]): boolean {
+        if (this.hotkeys?.isEnabled?.() === false) {
+            this.resetFocusHotkey()
+            return false
+        }
+        const strokes = new Set(keys.filter(Boolean).map(key => pluginHotkeyBindingId(shortcutFromKey(event, key))))
+        if (!strokes.size) { return false }
+        const bindings = readPluginHotkeyBindings(this.config.store, 'switchFocus')
+            .map(binding => Array.isArray(binding) ? binding : [binding])
+        const matches = [...(this.pendingFocusHotkey ?? []), ...bindings]
+            .filter(binding => strokes.has(pluginHotkeyBindingId(binding[0])))
+            .map(binding => binding.slice(1))
+        const completed = matches.some(binding => binding.length === 0)
+        this.pendingFocusHotkey = completed || !matches.length ? null : matches
+        return completed
+    }
+
+    private handleFocusHotkey (event: Event): void {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        this.toggleFocusArea()
     }
 
     private handleMatchedPluginHotkey (hotkey: string): void {
@@ -4023,14 +4111,6 @@ export class QuickCommandsService {
             this.toggleOperationHints()
             return
         }
-        if (
-            hotkey === pluginIdentity.focusHotkeyId &&
-            this.visible &&
-            this.isForegroundDrawer() &&
-            !this.hasBlockingOverlay()
-        ) {
-            this.toggleFocusArea()
-        }
     }
 
     private toggleOperationHints (): void {
@@ -4038,7 +4118,7 @@ export class QuickCommandsService {
     }
 
     private getPrimaryHotkeyLabel (action: PluginHotkeyAction): string {
-        const binding = readPluginHotkeyBindings(this.config.store?.hotkeys, action)[0]
+        const binding = readPluginHotkeyBindings(this.config.store, action)[0]
         return binding ? formatPluginHotkeyBinding(binding) : '未绑定'
     }
 
@@ -4465,7 +4545,7 @@ export class QuickCommandsService {
             return { kind: 'drawer', name: drawerConflict.name }
         }
         const pluginConflict = pluginHotkeyDefinitions.find(definition => (
-            readPluginHotkeyBindings(this.config.store?.hotkeys, definition.action)
+            readPluginHotkeyBindings(this.config.store, definition.action)
                 .some(binding => pluginHotkeyBindingId(binding) === bindingId)
         ))
         if (pluginConflict) {

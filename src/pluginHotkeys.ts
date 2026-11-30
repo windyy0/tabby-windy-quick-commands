@@ -1,8 +1,13 @@
-import { isValidShortcut, normalizeShortcut, reservedTabbyShortcuts } from './shortcutManager'
+import { isValidImportedFocusStroke, isValidShortcut, normalizeShortcut, reservedTabbyShortcuts } from './shortcutManager'
 import { pluginIdentity } from './pluginIdentity'
 
 export type PluginHotkeyAction = 'toggleDrawer' | 'openSettings' | 'switchFocus' | 'toggleHints'
 export type PluginHotkeyBinding = string | string[]
+
+export interface PluginHotkeyConfig {
+    hotkeys?: Record<string, unknown> | null
+    [key: string]: unknown
+}
 
 export interface PluginHotkeyExport {
     version: 1
@@ -43,7 +48,7 @@ export const pluginHotkeyDefinitions: PluginHotkeyDefinition[] = [
     },
     {
         action: 'switchFocus',
-        id: pluginIdentity.focusHotkeyId,
+        id: pluginIdentity.legacyFocusHotkeyId,
         title: '切换抽屉/终端焦点',
         description: '在抽屉打开时切换搜索框与活动终端焦点。',
         scope: '仅抽屉打开时',
@@ -64,25 +69,24 @@ export function getPluginHotkeyDefinition (action: PluginHotkeyAction): PluginHo
 }
 
 export function readPluginHotkeyBindings (
-    hotkeys: Record<string, unknown> | null | undefined,
+    config: PluginHotkeyConfig | null | undefined,
     action: PluginHotkeyAction,
 ): PluginHotkeyBinding[] {
     const definition = getPluginHotkeyDefinition(action)
-    const configured = readTabbyHotkeyBindings(hotkeys, definition.id)
-    if (configured === null) {
-        return cloneBindings(definition.defaults)
-    }
-    return configured
+    const configured = action === 'switchFocus'
+        ? normalizeConfiguredBindings(config?.[pluginIdentity.focusHotkeysConfigKey])
+        : readTabbyHotkeyBindings(config?.hotkeys, definition.id)
+    return configured ?? cloneBindings(definition.defaults)
 }
 
-export function buildPluginHotkeyExport (hotkeys: Record<string, unknown> | null | undefined): PluginHotkeyExport {
+export function buildPluginHotkeyExport (config: PluginHotkeyConfig | null | undefined): PluginHotkeyExport {
     return {
         version: 1,
         actions: {
-            toggleDrawer: readPluginHotkeyBindings(hotkeys, 'toggleDrawer'),
-            openSettings: readPluginHotkeyBindings(hotkeys, 'openSettings'),
-            switchFocus: readPluginHotkeyBindings(hotkeys, 'switchFocus'),
-            toggleHints: readPluginHotkeyBindings(hotkeys, 'toggleHints'),
+            toggleDrawer: readPluginHotkeyBindings(config, 'toggleDrawer'),
+            openSettings: readPluginHotkeyBindings(config, 'openSettings'),
+            switchFocus: readPluginHotkeyBindings(config, 'switchFocus'),
+            toggleHints: readPluginHotkeyBindings(config, 'toggleHints'),
         },
     }
 }
@@ -119,10 +123,10 @@ export function parsePluginHotkeyExport (value: unknown): PluginHotkeyExport {
             throw new Error(`插件快捷键 ${definition.action} 无效。`)
         }
         normalized[definition.action] = normalizeBindings(bindings, true)
-        const allowPlainEscape = definition.action === 'switchFocus'
+        const isValidStroke = definition.action === 'switchFocus' ? isValidImportedFocusStroke : isValidShortcut
         const invalid = normalized[definition.action].some(binding => (
             (Array.isArray(binding) ? binding : [binding])
-                .some(stroke => !isValidShortcut(stroke, allowPlainEscape))
+                .some(stroke => !isValidStroke(stroke))
         ))
         if (invalid) {
             throw new Error(`插件快捷键 ${definition.action} 无效。`)
@@ -132,11 +136,20 @@ export function parsePluginHotkeyExport (value: unknown): PluginHotkeyExport {
 }
 
 export function applyPluginHotkeyExport (
-    hotkeys: Record<string, unknown>,
+    config: PluginHotkeyConfig,
     value: PluginHotkeyExport,
 ): void {
+    if (!config.hotkeys || typeof config.hotkeys !== 'object' || Array.isArray(config.hotkeys)) {
+        config.hotkeys = {}
+    }
+    const hotkeys = config.hotkeys
     pluginHotkeyDefinitions.forEach(definition => {
-        writeTabbyHotkeyBindings(hotkeys, definition.id, value.actions[definition.action])
+        const bindings = value.actions[definition.action]
+        if (definition.action === 'switchFocus') {
+            config[pluginIdentity.focusHotkeysConfigKey] = cloneBindings(bindings)
+        } else {
+            writeTabbyHotkeyBindings(hotkeys, definition.id, bindings)
+        }
     })
 }
 
@@ -166,10 +179,7 @@ export function readTabbyHotkeyBindings (
     for (const token of id.split('.')) {
         current = (current as Record<string, unknown>)[token]
     }
-    if (typeof current === 'string') {
-        return normalizeBindings([current])
-    }
-    return Array.isArray(current) ? normalizeBindings(current) : null
+    return normalizeConfiguredBindings(current)
 }
 
 export function writeTabbyHotkeyBindings (
@@ -204,6 +214,21 @@ export function migrateLegacySettingsHotkey (
     return true
 }
 
+export function migrateLegacyFocusHotkey (config: PluginHotkeyConfig | null | undefined): boolean {
+    const hotkeys = config?.hotkeys
+    const legacyId = pluginIdentity.legacyFocusHotkeyId
+    if (!hotkeys || hotkeys[legacyId] == null) { return false }
+
+    const configKey = pluginIdentity.focusHotkeysConfigKey
+    const previous = readTabbyHotkeyBindings(hotkeys, legacyId)
+    if (previous !== null && config[configKey] == null) {
+        config[configKey] = previous
+    }
+    // Tabby's config proxy removes the stored value when it is set back to its default.
+    hotkeys[legacyId] = null
+    return true
+}
+
 export function pluginHotkeyBindingToTabby (
     binding: PluginHotkeyBinding,
     platform: string = process.platform,
@@ -228,13 +253,13 @@ export function formatPluginHotkeyBinding (binding: PluginHotkeyBinding): string
 
 export function pluginHotkeyBindingId (binding: PluginHotkeyBinding): string {
     return (Array.isArray(binding) ? binding : [binding])
-        .map(stroke => normalizeShortcut(stroke))
+        .map(stroke => orderShortcutModifiers(normalizeShortcut(stroke)))
         .filter(Boolean)
         .join('$#!')
 }
 
 export function findPluginHotkeyConflict (
-    hotkeys: Record<string, unknown> | null | undefined,
+    config: PluginHotkeyConfig | null | undefined,
     commands: Array<{ name?: string, shortcut?: string }>,
     action: PluginHotkeyAction,
     binding: PluginHotkeyBinding,
@@ -245,7 +270,7 @@ export function findPluginHotkeyConflict (
     }
     const ownDefinition = getPluginHotkeyDefinition(action)
     for (const definition of pluginHotkeyDefinitions) {
-        const matches = readPluginHotkeyBindings(hotkeys, definition.action)
+        const matches = readPluginHotkeyBindings(config, definition.action)
             .filter(item => pluginHotkeyBindingId(item) === identifier).length
         if ((definition.id !== ownDefinition.id && matches) || (definition.id === ownDefinition.id && matches > 1)) {
             return `与插件操作“${definition.title}”冲突`
@@ -253,22 +278,22 @@ export function findPluginHotkeyConflict (
     }
     if (!identifier.includes('$#!')) {
         const drawerShortcut = reservedQuickCommandsShortcuts.find(item => (
-            normalizeShortcut(item.shortcut) === identifier
+            pluginHotkeyBindingId(item.shortcut) === identifier
         ))
         if (drawerShortcut) {
             return `与抽屉操作“${drawerShortcut.name}”冲突`
         }
-        const command = commands.find(item => item.shortcut && normalizeShortcut(item.shortcut) === identifier)
+        const command = commands.find(item => item.shortcut && pluginHotkeyBindingId(item.shortcut) === identifier)
         if (command) {
             return `与命令“${command.name || '未命名命令'}”冲突`
         }
-        const reserved = reservedTabbyShortcuts.find(item => normalizeShortcut(item.shortcut) === identifier)
+        const reserved = reservedTabbyShortcuts.find(item => pluginHotkeyBindingId(item.shortcut) === identifier)
         if (reserved) {
             return `与 Tabby 操作“${reserved.name}”冲突`
         }
     }
     const pluginIds = new Set(pluginHotkeyDefinitions.map(item => item.id))
-    for (const item of flattenConfiguredHotkeys(hotkeys)) {
+    for (const item of flattenConfiguredHotkeys(config?.hotkeys)) {
         if (!pluginIds.has(item.id) && pluginHotkeyBindingId(item.binding) === identifier) {
             return `与 Tabby 快捷键“${item.id}”冲突`
         }
@@ -296,6 +321,17 @@ function flattenConfiguredHotkeys (
         }
     })
     return result
+}
+
+function normalizeConfiguredBindings (value: unknown): PluginHotkeyBinding[] | null {
+    if (typeof value === 'string') { return normalizeBindings([value]) }
+    return Array.isArray(value) ? normalizeBindings(value) : null
+}
+
+function orderShortcutModifiers (shortcut: string): string {
+    const parts = shortcut.split('+')
+    const modifiers = ['Ctrl', 'Alt', 'Shift', 'Meta']
+    return [...modifiers.filter(modifier => parts.includes(modifier)), ...parts.filter(part => !modifiers.includes(part))].join('+')
 }
 
 function normalizeBindings (values: unknown[], strict = false): PluginHotkeyBinding[] {

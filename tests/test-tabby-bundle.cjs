@@ -149,10 +149,11 @@ function createWindowControlsOverlayHarness () {
 async function exerciseConcurrentDrawers (stableBundlePath, devBundlePath, profilePath) {
     for (const devFirst of [false, true]) {
         const roots = []
-        const keyListeners = []
+        const listeners = new Map()
         const document = {
             activeElement: null,
-            addEventListener (name, callback) { if (name === 'keydown') keyListeners.push(callback) },
+            addEventListener (name, callback) { listeners.set(name, [...(listeners.get(name) || []), callback]) },
+            removeEventListener (name, callback) { listeners.set(name, listeners.get(name).filter(listener => listener !== callback)) },
             createElement () {
                 const attributes = new Map()
                 return {
@@ -188,7 +189,7 @@ async function exerciseConcurrentDrawers (stableBundlePath, devBundlePath, profi
             const I18n = Service['design:paramtypes'][4]
             const stream = { subscribe: () => ({ unsubscribe () {} }) }
             const channel = devBuild ? 'dev' : 'stable'
-            const service = new Service({}, { store: { hotkeys: {} }, ready$: stream },
+            const service = new Service({}, { store: { hotkeys: {} }, ready$: stream, changed$: new Subject() },
                 { getConfigPath: () => path.join(profilePath, String(devFirst), 'config.yaml') },
                 { create: () => ({}) }, new I18n({ getLocale: () => 'en', localeChanged$: stream }), { state$: stream },
                 { unfilteredHotkey$: stream })
@@ -204,6 +205,9 @@ async function exerciseConcurrentDrawers (stableBundlePath, devBundlePath, profi
             services[channel] = service
             hosts[channel] = host
         }
+        const releaseKey = event => {
+            for (const listener of listeners.get('keyup')) listener(event)
+        }
         const pressExecute = expected => {
             executions.length = 0
             let stopped = false
@@ -212,27 +216,34 @@ async function exerciseConcurrentDrawers (stableBundlePath, devBundlePath, profi
                 preventDefault () { this.defaultPrevented = true },
                 stopPropagation () {}, stopImmediatePropagation () { stopped = true },
             }
-            for (const listener of keyListeners) {
+            for (const listener of listeners.get('keydown')) {
                 listener(event)
                 if (stopped) break
             }
+            releaseKey(event)
             assert.deepEqual(executions, expected, `Ctrl+Enter must follow drawer stacking, regardless of registration order (devFirst=${devFirst})`)
         }
-        const pressFocusSwitch = expected => {
+        const pressFocusSwitch = (expected, overrides = {}, consumed = expected.length > 0) => {
             focusSwitches.length = 0
             let stopped = false
+            const { hold, ...input } = overrides
             const event = {
-                key: 'Escape', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
-                defaultPrevented: false, repeat: false, isComposing: false, target: null,
+                type: 'keydown', key: 'Escape', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
+                defaultPrevented: false, repeat: false, isComposing: false, target: null, timeStamp: 10,
                 preventDefault () { this.defaultPrevented = true },
                 stopPropagation () {}, stopImmediatePropagation () { stopped = true },
+                ...input,
             }
-            for (const listener of keyListeners) {
+            for (const listener of listeners.get(event.type) || []) {
                 listener(event)
                 if (stopped) break
             }
+            if (event.type === 'keydown' && !hold) releaseKey(event)
             assert.deepEqual(focusSwitches, expected, `focus switching must belong to the foreground drawer (devFirst=${devFirst})`)
+            assert.equal(event.defaultPrevented, consumed, 'only handled focus strokes may consume the event')
+            assert.equal(stopped, consumed)
         }
+        pressFocusSwitch([])
         services.stable.open()
         services.dev.open()
         services.dev.focusArea = 'drawer'
@@ -242,9 +253,36 @@ async function exerciseConcurrentDrawers (stableBundlePath, devBundlePath, profi
         assert.equal(services.dev.shouldRestoreDrawerFocusAfterRender(), true, 'drawer-owned focus must still be restored after its DOM is rerendered')
         document.activeElement = null
         pressExecute(['dev'])
-        pressFocusSwitch(['dev'])
-        const originalGetActionShortcuts = services.dev.getActionShortcuts
-        services.dev.getActionShortcuts = action => action === 'switchFocus' ? ['F6'] : originalGetActionShortcuts.call(services.dev, action)
+        pressFocusSwitch(['dev'], { hold: true })
+        pressFocusSwitch([], { repeat: true }, true)
+        pressFocusSwitch([], { shiftKey: true })
+        const focusConfig = services.dev.config
+        focusConfig.store.windyCommandCenterDevFocusHotkeys = [
+            'F6', 'Ctrl+Shift+1', ['Ctrl+K', 'Meta+Alt+F7'], 'Ctrl+K+Q',
+            'WheelUp', 'Ctrl+WheelDown', 'MiddleClick', ['F9', 'WheelLeft'],
+        ]
+        focusConfig.changed$.next()
+        pressFocusSwitch([])
+        pressFocusSwitch(['dev'], { key: 'F6' })
+        pressFocusSwitch(['dev'], { key: '!', code: 'Digit1', ctrlKey: true, shiftKey: true })
+        pressFocusSwitch([], { key: 'k', ctrlKey: true })
+        pressFocusSwitch(['dev'], { key: 'F7', altKey: true, metaKey: true, timeStamp: 3000 })
+        const keyK = { key: 'k', code: 'KeyK', ctrlKey: true }
+        const keyQ = { key: 'q', code: 'KeyQ', ctrlKey: true }
+        pressFocusSwitch([], keyK)
+        pressFocusSwitch([], keyQ)
+        pressFocusSwitch([], { ...keyK, hold: true })
+        pressFocusSwitch(['dev'], keyQ)
+        releaseKey(keyK)
+        const wheelUp = { type: 'wheel', deltaX: 0, deltaY: -50 }
+        const middleClick = { type: 'auxclick', button: 1 }
+        pressFocusSwitch(['dev'], wheelUp)
+        pressFocusSwitch([], { type: 'wheel', deltaX: 0, deltaY: 50 })
+        pressFocusSwitch(['dev'], { type: 'wheel', deltaX: 0, deltaY: 50, ctrlKey: true })
+        pressFocusSwitch(['dev'], middleClick)
+        pressFocusSwitch([], { type: 'auxclick', button: 2 })
+        pressFocusSwitch([], { key: 'F9' })
+        pressFocusSwitch(['dev'], { type: 'wheel', deltaX: -50, deltaY: 0 })
         services.dev.pendingDeleteId = 'pending-delete'
         const overlayEscape = {
             key: 'Escape', code: 'Escape', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
@@ -255,7 +293,18 @@ async function exerciseConcurrentDrawers (stableBundlePath, devBundlePath, profi
         services.dev.handleDocumentKeyDown(overlayEscape)
         assert.equal(services.dev.pendingDeleteId, null, 'Escape must dismiss the top overlay after focus switching is rebound')
         assert.equal(overlayEscape.defaultPrevented, true, 'dismissed overlay Escape must not leak to Tabby')
-        services.dev.getActionShortcuts = originalGetActionShortcuts
+        pressFocusSwitch([], { key: 'k', ctrlKey: true })
+        services.dev.close()
+        pressFocusSwitch([], wheelUp)
+        pressFocusSwitch([], middleClick)
+        pressFocusSwitch([], { ...keyK, hold: true })
+        pressFocusSwitch([], keyQ)
+        releaseKey(keyK)
+        services.dev.open()
+        pressFocusSwitch([], { key: 'F7', altKey: true, metaKey: true })
+        delete focusConfig.store.windyCommandCenterDevFocusHotkeys
+        focusConfig.changed$.next()
+        assert.equal(listeners.get('wheel').length, 0, 'ordinary focus bindings must not keep a wheel listener installed')
         const surfaceTarget = {}
         const categoryMoves = []
         const originalIsDrawerSurface = services.dev.isDrawerSurface
@@ -317,6 +366,7 @@ async function exerciseConcurrentDrawers (stableBundlePath, devBundlePath, profi
         pressExecute(['dev'])
         services.dev.close()
         pressExecute([])
+        pressFocusSwitch([])
         const originalDevCommands = services.dev.state.commands
         const pressClosedCommand = (key, modifiers) => {
             services.dev.handleDocumentKeyDown({
@@ -391,6 +441,9 @@ async function exerciseBundle (bundlePath, profilePath, devBuild, language = 'zh
         ? ['windy-command-center-dev-toggle', 'windy-command-center-dev-settings', 'windy-command-center-dev-focus', 'windy-command-center-dev-hints']
         : ['windy-command-center-toggle', 'windy-command-center-settings', 'windy-command-center-focus', 'windy-command-center-hints'])
     assert.deepEqual(clone(configProvider.defaults.hotkeys[devBuild ? 'windy-command-center-dev-hints' : 'windy-command-center-hints']), ['Ctrl-Alt-H'])
+    const legacyFocusHotkeyId = devBuild ? 'windy-command-center-dev-focus' : 'windy-command-center-focus'
+    const focusHotkeysConfigKey = devBuild ? 'windyCommandCenterDevFocusHotkeys' : 'windyCommandCenterFocusHotkeys'
+    assert.equal(configProvider.defaults.hotkeys[legacyFocusHotkeyId], null, 'Tabby must not match a default focus binding')
     const stream = { subscribe: () => ({ unsubscribe () {} }) }
     const ToolbarProvider = host.getProvider(host.core.ToolbarButtonProvider)
     const Service = ToolbarProvider['design:paramtypes'][0]
@@ -401,7 +454,8 @@ async function exerciseBundle (bundlePath, profilePath, devBuild, language = 'zh
     let restartRequests = 0
     const platform = { getConfigPath: () => configPath, installPlugin: (...args) => { pluginInstalls.push(args) } }
     const legacySettingsHotkeyId = devBuild ? 'windy-command-center-dev-settings' : 'windy-command-center-settings'
-    const config = { store: { hotkeys: { 'settings-tab': { [dataDirectory]: [] }, [legacySettingsHotkeyId]: 'Ctrl-P' } }, ready$: new ReplaySubject(1), changed$: stream, save: async () => {}, requestRestart: () => { restartRequests++ } }
+    const config = { store: { hotkeys: { 'settings-tab': { [dataDirectory]: [] }, [legacySettingsHotkeyId]: 'Ctrl-P' } }, ready$: new ReplaySubject(1), changed$: new Subject(), save: async () => {}, requestRestart: () => { restartRequests++ } }
+    config.store.hotkeys[legacyFocusHotkeyId] = ['Escape']
     // Match LocaleService's subscription order: resolve language at config readiness.
     config.ready$.subscribe(() => {
         locale.current = language
@@ -434,6 +488,7 @@ async function exerciseBundle (bundlePath, profilePath, devBuild, language = 'zh
     const PluginHotkeyProvider = host.getProvider(host.core.HotkeyProvider)
     const pluginHotkeyDescriptions = await new PluginHotkeyProvider(i18n).provide()
     assert.equal(pluginHotkeyDescriptions.some(item => item.id.startsWith('settings-tab.')), false, 'the plugin must not duplicate Tabby\'s standard settings-tab hotkey description')
+    assert.equal(pluginHotkeyDescriptions.some(item => item.id === legacyFocusHotkeyId), false, 'focus switching must be configured in the plugin')
     const shortcutRail = service.renderShortcutRail()
     const normalizedShortcutRail = shortcutRail.replaceAll('tqc-dev-', 'tqc-')
     const normalizedBundleSource = fs.readFileSync(bundlePath, 'utf8').replaceAll('tqc-dev-', 'tqc-')
@@ -475,6 +530,12 @@ async function exerciseBundle (bundlePath, profilePath, devBuild, language = 'zh
     )
     assert.deepEqual(clone(config.store.hotkeys['settings-tab'][dataDirectory]), ['Ctrl-P'], 'startup must migrate the old custom settings shortcut to Tabby\'s standard settings-tab action')
     assert.deepEqual(clone(config.store.hotkeys[legacySettingsHotkeyId]), [], 'startup must clear the duplicate legacy settings action after migration')
+    assert.equal(config.store.hotkeys[legacyFocusHotkeyId], null, 'startup must remove the old binding before xterm can match it')
+    assert.deepEqual(clone(config.store[focusHotkeysConfigKey]), ['Escape'], 'startup must preserve the old binding for the drawer')
+    config.store.hotkeys[legacyFocusHotkeyId] = ['F6']
+    config.changed$.next()
+    assert.equal(config.store.hotkeys[legacyFocusHotkeyId], null, 'reloaded config must not reactivate the old native binding')
+    assert.deepEqual(clone(config.store[focusHotkeysConfigKey]), ['Escape'], 'reloaded legacy data must not overwrite a migrated binding')
     assert.equal(pluginModule.pluginConfigStore.exists(), true, 'first-use data must be saved even without user edits')
     if (devBuild) assert.ok(config.store.windyCommandCenter, 'dev must not consume stable legacy config')
 

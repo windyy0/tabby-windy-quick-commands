@@ -17,6 +17,7 @@ import { QuickCommandsI18n } from './i18n'
 import { initializeCaptionTooltipFix } from './captionTooltipFix'
 import {
     hasTabbyHotkeyConfiguration,
+    migrateLegacyFocusHotkey,
     migrateLegacySettingsHotkey,
     pluginHotkeyDefinitions,
     writeTabbyHotkeyBindings,
@@ -61,7 +62,12 @@ export default class QuickCommandsModule {
             this.ensurePluginHotkeyDefaults()
             this.pluginConfigStore.initialize(createDefaultQuickCommandsConfig(this.i18n.language))
         })
-        this.config.changed$.subscribe(() => this.migrateLegacyConfig())
+        this.config.changed$.subscribe(() => {
+            this.migrateLegacyConfig()
+            if (migrateLegacyFocusHotkey(this.config.store)) {
+                void this.config.save().catch(() => undefined)
+            }
+        })
     }
 
     private migrateLegacyConfig (): void {
@@ -83,12 +89,15 @@ export default class QuickCommandsModule {
     private ensurePluginHotkeyDefaults (): void {
         if (!this.config.store) { return }
         const hotkeys = this.config.store.hotkeys || (this.config.store.hotkeys = {})
-        let changed = migrateLegacySettingsHotkey(
+        const focusMigrated = migrateLegacyFocusHotkey(this.config.store)
+        const settingsMigrated = migrateLegacySettingsHotkey(
             hotkeys,
             pluginIdentity.settingsHotkeyId,
             pluginIdentity.legacySettingsHotkeyId,
         )
+        let changed = focusMigrated || settingsMigrated
         pluginHotkeyDefinitions.forEach(definition => {
+            if (definition.action === 'switchFocus') { return }
             if (hasTabbyHotkeyConfiguration(hotkeys, definition.id)) { return }
             writeTabbyHotkeyBindings(hotkeys, definition.id, definition.defaults)
             changed = true
